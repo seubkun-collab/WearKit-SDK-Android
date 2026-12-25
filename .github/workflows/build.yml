@@ -11,7 +11,7 @@ jobs:
           java-version: |
             8
             17
-      - run: bash ./gradlew :app:assembleFullDebug --stacktrace
+      - run: sed -i -e 's|maven("https://maven.aliyun.com/nexus/content/groups/public/")|google(); mavenCentral()|' -e '/developer.huawei.com/s|$| { content { includeGroupByRegex("com[.]huawei.*") } }|' -e '/jcenter()/d' settings.gradle.kts && head -30 settings.gradle.kts && bash ./gradlew :app:assembleFullDebug --stacktrace
         working-directory: sample
       - uses: actions/upload-artifact@v4
         with:
