@@ -90,6 +90,15 @@ class DeviceActivity : BaseActivity() {
             }
         }
 
+        val btnGlasses = android.widget.Button(this).apply {
+            text = "내 안경 (사진 받기)"
+            textSize = 18f
+            setOnClickListener {
+                startActivity(Intent(this@DeviceActivity, GlassesActivity::class.java))
+            }
+        }
+        viewBind.layoutContent.addView(btnGlasses, 1)
+
         viewBind.itemBasic.clickTrigger {
             startActivity(Intent(this, DeviceBasicActivity::class.java))
         }
