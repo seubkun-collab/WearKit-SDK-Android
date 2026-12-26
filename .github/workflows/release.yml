@@ -1,0 +1,19 @@
+name: Publish download link
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          gh run download 51852185876 -n glasses-app -D dl
+          ls -lR dl
+          test "$(ls dl/*.apk | wc -l)" = 1
+          cp dl/*.apk glasses-app.apk
+          sha256sum glasses-app.apk
+          gh release create glasses-app-v1 glasses-app.apk --target master --title "Glasses app v1" --notes "Test build of the official WearKit sample app"
