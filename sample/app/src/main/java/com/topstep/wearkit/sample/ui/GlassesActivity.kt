@@ -1,9 +1,11 @@
 package com.topstep.wearkit.sample.ui
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -25,9 +27,24 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Observer
 import com.bluetrum.devicemanager.models.AIPicPackage
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.nl.languageid.LanguageIdentification
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.Translator
+import com.google.mlkit.nl.translate.TranslatorOptions
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.topstep.wearkit.abmate.apis.AbMateSDK
 import com.topstep.wearkit.apis.model.core.WKConnectorState
 import com.topstep.wearkit.apis.model.file.WKFileTransferEvent
@@ -60,6 +77,9 @@ class GlassesActivity : BaseActivity() {
     private lateinit var ivPhoto: ImageView
     private lateinit var btnPhoto: Button
     private lateinit var btnOriginal: Button
+    private lateinit var btnRead: Button
+    private lateinit var btnClaude: Button
+    private lateinit var tvResult: TextView
 
     private val buffer = ByteArrayOutputStream()
     private var capturing = false
@@ -70,6 +90,9 @@ class GlassesActivity : BaseActivity() {
     private var ttsReady = false
     private var pullDisposable: Disposable? = null
     private var originalBusy = false
+    private var photo: Bitmap? = null
+    private var photoFile: File? = null
+    private var translator: Translator? = null
     private val startPull = Runnable { pullOriginals() }
 
     // The library delivers every piece on the main thread with setValue()
@@ -129,6 +152,23 @@ class GlassesActivity : BaseActivity() {
             setBackgroundColor(Color.LTGRAY)
             minimumHeight = pad * 12
         }
+        btnRead = Button(this).apply {
+            text = "글자 읽고 번역하기"
+            textSize = 18f
+            isEnabled = false
+            setOnClickListener { readText() }
+        }
+        btnClaude = Button(this).apply {
+            text = "Claude 앱에 물어보기"
+            textSize = 18f
+            isEnabled = false
+            setOnClickListener { askClaude() }
+        }
+        tvResult = TextView(this).apply {
+            textSize = 18f
+            setTextIsSelectable(true)
+            setPadding(0, pad / 2, 0, pad / 2)
+        }
         val btnVoice = Button(this).apply {
             text = "안경 소리 시험"
             setOnClickListener { testVoice() }
@@ -145,7 +185,7 @@ class GlassesActivity : BaseActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
         )
-        listOf(tvStatus, btnOriginal, btnPhoto, ivPhoto, btnVoice, btnCopy, tvLog).forEach {
+        listOf(tvStatus, btnOriginal, btnPhoto, ivPhoto, btnRead, btnClaude, tvResult, btnVoice, btnCopy, tvLog).forEach {
             root.addView(it, LinearLayout.LayoutParams(wide))
         }
         setContentView(ScrollView(this).apply { addView(root) })
@@ -163,7 +203,7 @@ class GlassesActivity : BaseActivity() {
         packets = 0
         startedAt = SystemClock.elapsedRealtime()
         btnPhoto.isEnabled = false
-        ivPhoto.setImageDrawable(null)
+        clearPhoto()
         tvStatus.text = "안경에 촬영을 요청했습니다…"
         handler.postDelayed(timeout, TIMEOUT_MS)
 
@@ -239,7 +279,11 @@ class GlassesActivity : BaseActivity() {
         val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000f
         val bytes = buffer.toByteArray()
         val bitmap = if (bytes.isEmpty()) null else BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        if (bitmap != null) ivPhoto.setImageBitmap(bitmap)
+        if (bitmap != null) {
+            val file = File(photoDir(), "quick_${System.currentTimeMillis()}.jpg")
+            val saved = runCatching { file.writeBytes(bytes) }.isSuccess
+            usePhoto(bitmap, if (saved) file else null)
+        }
         tvStatus.text = when {
             error != null -> error
             bitmap != null -> "성공! ${bitmap.width}×${bitmap.height}, ${"%.1f".format(seconds)}초"
@@ -284,7 +328,7 @@ class GlassesActivity : BaseActivity() {
         startedAt = SystemClock.elapsedRealtime()
         btnPhoto.isEnabled = false
         btnOriginal.text = "중지"
-        ivPhoto.setImageDrawable(null)
+        clearPhoto()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         tvStatus.text = "원본 사진 촬영 중… 움직이지 마세요"
         // 0 = camera mode: the full photo is stored on the glasses
@@ -306,8 +350,7 @@ class GlassesActivity : BaseActivity() {
 
     private fun pullOriginals() {
         if (!originalBusy) return
-        val dir = File(getExternalFilesDir(null) ?: filesDir, "glasses")
-        if (!dir.exists()) dir.mkdirs()
+        val dir = photoDir()
         tvStatus.text = "안경 와이파이에 연결 중… (연결 요청이 뜨면 허용)"
         var newest: File? = null
         var count = 0
@@ -387,7 +430,7 @@ class GlassesActivity : BaseActivity() {
         val upright = if (degrees == 0f) bitmap else Bitmap.createBitmap(
             bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees) }, true,
         )
-        ivPhoto.setImageBitmap(upright)
+        usePhoto(upright, file)
         return "${bounds.outWidth}×${bounds.outHeight}"
     }
 
@@ -414,6 +457,146 @@ class GlassesActivity : BaseActivity() {
         } catch (e: Exception) {
             contentResolver.delete(uri, null, null)
             false
+        }
+    }
+
+    private fun clearPhoto() {
+        photo = null
+        photoFile = null
+        ivPhoto.setImageDrawable(null)
+        tvResult.text = ""
+        btnRead.isEnabled = false
+        btnClaude.isEnabled = false
+    }
+
+    private fun photoDir() = File(getExternalFilesDir(null) ?: filesDir, "glasses").apply { mkdirs() }
+
+    private fun usePhoto(bitmap: Bitmap, file: File?) {
+        photo = bitmap
+        photoFile = file
+        ivPhoto.setImageBitmap(bitmap)
+        tvResult.text = ""
+        btnRead.isEnabled = true
+        btnClaude.isEnabled = file != null
+    }
+
+    /** Reads the text in the photo on the phone itself. No server and no key are involved. */
+    private fun readText() {
+        val source = photo ?: return
+        btnRead.isEnabled = false
+        tvResult.text = "글자를 읽는 중…"
+        val longSide = maxOf(source.width, source.height)
+        val scale = if (longSide < MIN_OCR_SIDE) MIN_OCR_SIDE.toFloat() / longSide else 1f
+        val enlarged = if (scale == 1f) source else Bitmap.createScaledBitmap(
+            source, (source.width * scale).toInt(), (source.height * scale).toInt(), true,
+        )
+        val image = InputImage.fromBitmap(enlarged, 0)
+        val readers: List<Pair<String, TextRecognizer>> = listOf(
+            TranslateLanguage.ENGLISH to TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS),
+            TranslateLanguage.CHINESE to TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()),
+            TranslateLanguage.JAPANESE to TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build()),
+            TranslateLanguage.KOREAN to TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()),
+        )
+        val tasks = readers.map { it.second.process(image) }
+        Tasks.whenAllComplete(tasks).addOnCompleteListener(this) {
+            var bestLanguage = TranslateLanguage.ENGLISH
+            var best: Text? = null
+            var bestScore = 0f
+            tasks.forEachIndexed { index, task ->
+                if (task.isSuccessful) {
+                    val score = score(task.result)
+                    log("글자 인식 ${readers[index].first}: ${"%.1f".format(score)}")
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = task.result
+                        bestLanguage = readers[index].first
+                    }
+                } else {
+                    log("글자 인식 ${readers[index].first} 실패: ${task.exception?.message}")
+                }
+            }
+            readers.forEach { it.second.close() }
+            val blocks = best?.textBlocks.orEmpty()
+                .map { it.text.replace("\n", " ").trim() }
+                .filter { it.isNotEmpty() }
+            if (blocks.isEmpty()) {
+                showResult("사진에서 글자를 찾지 못했습니다. 더 가까이서 다시 찍어보세요.")
+            } else {
+                findLanguage(blocks, bestLanguage)
+            }
+        }
+    }
+
+    /** Longer text that the reader is sure about scores higher. */
+    private fun score(text: Text): Float =
+        text.textBlocks.flatMap { it.lines }.map { it.text.length * it.confidence }.sum()
+
+    private fun findLanguage(blocks: List<String>, guess: String) {
+        val identifier = LanguageIdentification.getClient()
+        identifier.identifyLanguage(blocks.joinToString(" ")).addOnCompleteListener(this) { task ->
+            identifier.close()
+            val tag = if (task.isSuccessful) task.result else null
+            val language = tag?.takeIf { it != "und" }?.let { TranslateLanguage.fromLanguageTag(it) } ?: guess
+            log("언어: $language (판별 $tag)")
+            if (language == TranslateLanguage.KOREAN) {
+                showResult(blocks.joinToString("\n"))
+            } else {
+                translate(blocks, language)
+            }
+        }
+    }
+
+    private fun translate(blocks: List<String>, language: String) {
+        tvResult.text = "번역 중… (이 언어를 처음 쓰면 언어 파일을 받느라 조금 걸립니다)"
+        translator?.close()
+        val client = Translation.getClient(
+            TranslatorOptions.Builder()
+                .setSourceLanguage(language)
+                .setTargetLanguage(TranslateLanguage.KOREAN)
+                .build()
+        )
+        translator = client
+        client.downloadModelIfNeeded().addOnCompleteListener(this) { download ->
+            if (!download.isSuccessful) {
+                showResult("언어 파일을 받지 못했습니다. 인터넷을 확인하세요.\n\n[원문]\n${blocks.joinToString("\n")}", false)
+                log("언어 파일 오류: ${download.exception?.message}")
+            } else {
+                val tasks = blocks.map { client.translate(it) }
+                Tasks.whenAllComplete(tasks).addOnCompleteListener(this) {
+                    val lines = tasks.mapIndexed { index, task ->
+                        if (task.isSuccessful) task.result else blocks[index]
+                    }
+                    val korean = lines.joinToString("\n")
+                    showResult(korean)
+                    tvResult.append("\n\n[원문]\n${blocks.joinToString("\n")}")
+                }
+            }
+        }
+    }
+
+    private fun showResult(text: String, speak: Boolean = true) {
+        btnRead.isEnabled = photo != null
+        tvResult.text = text
+        if (speak && ttsReady) {
+            tts?.speak(text.take(MAX_SPEECH), TextToSpeech.QUEUE_FLUSH, null, "result")
+        }
+    }
+
+    /** Hands the photo to the Claude app, which uses the person's own sign-in. */
+    private fun askClaude() {
+        val file = photoFile ?: return
+        val uri = FileProvider.getUriForFile(this, FILE_AUTHORITY, file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("photo", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivity(Intent(send).setPackage(CLAUDE_PACKAGE))
+        } catch (e: ActivityNotFoundException) {
+            log("Claude 앱을 바로 열지 못해 공유 창을 엽니다")
+            startActivity(Intent.createChooser(send, "사진 보낼 앱"))
         }
     }
 
@@ -458,10 +641,15 @@ class GlassesActivity : BaseActivity() {
         handler.removeCallbacks(startPull)
         pullDisposable?.dispose()
         tts?.shutdown()
+        translator?.close()
         super.onDestroy()
     }
 
     companion object {
+        private const val CLAUDE_PACKAGE = "com.anthropic.claude"
+        private const val FILE_AUTHORITY = "com.topstep.wearkit.sample.fileprovider"
+        private const val MIN_OCR_SIDE = 1280
+        private const val MAX_SPEECH = 3500
         private const val ORIGINAL_LABEL = "고화질로 찍어 받기"
         private const val BEST_RESOLUTION = 3
         private const val SAVE_WAIT_MS = 5_000L
