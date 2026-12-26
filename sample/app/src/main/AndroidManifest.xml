@@ -80,6 +80,12 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE"/>
+        </intent>
+    </queries>
+
     <application
         android:name=".MyApplication"
         android:allowBackup="true"
@@ -207,6 +213,9 @@
         <activity android:name=".ui.special.PaymentCodeActivity"/>
         <activity android:name=".ui.special.BusinessCardActivity"/>
 
+        <activity
+            android:name=".ui.GlassesActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"/>
         <activity android:name=".ui.others.OthersActivity"/>
         <activity android:name=".ui.others.RecordFileActivity"/>
         <activity android:name=".ui.others.EpoActivity"/>
