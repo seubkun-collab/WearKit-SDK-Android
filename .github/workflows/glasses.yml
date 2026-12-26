@@ -1,0 +1,29 @@
+name: Build glasses app
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: glasses-app-build-${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            8
+            17
+      - name: Build
+        working-directory: sample
+        run: |
+          sed -i -e 's|maven("https://maven.aliyun.com/nexus/content/groups/public/")|google(); mavenCentral()|' -e '/developer.huawei.com/s|$| { content { includeGroupByRegex("com[.]huawei.*") } }|' -e '/jcenter()/d' settings.gradle.kts
+          bash ./gradlew :app:assembleLiteDebug
+      - name: Publish download link
+        run: |
+          ls -l sample/app/build/outputs/apk/lite/debug/
+          cp sample/app/build/outputs/apk/lite/debug/*.apk glasses-app.apk
+          gh release create "$TAG" glasses-app.apk --target "$GITHUB_SHA" --title "Glasses app build ${{ github.run_number }}" --notes "Test build"
