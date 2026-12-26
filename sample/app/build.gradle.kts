@@ -270,6 +270,14 @@ dependencies {
     implementation(libs.kilnn.wheelview)
     implementation("com.huawei.hms:scanplus:2.12.0.301")
 
+    // Glasses: on-device text reading and translation (no API key)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
+    implementation("com.google.mlkit:language-id:17.0.6")
+    implementation("com.google.mlkit:translate:17.0.3")
+
     // IMKit (full flavor only; excluded from lite to avoid APK size bloat)
     val imkitVersion = "2.1.0-SNAPSHOT"
     val imkitChanging = imkitVersion.contains("SNAPSHOT")
